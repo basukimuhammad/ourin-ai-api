@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: ourin-ai-api
+    runtime: node
+    plan: starter
+    region: singapore
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    disk:
+      name: ourin-ai-data
+      mountPath: /opt/render/project/src/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: AUTO_DEFAULT_PROVIDER
+        value: deepseek
+      - key: RATE_LIMIT_WINDOW_MS
+        value: "60000"
+      - key: RATE_LIMIT_MAX
+        value: "60"
+      - key: UPLOAD_LIMIT_MB
+        value: "20"
+      - key: REQUEST_TIMEOUT_MS
+        value: "180000"
+      - key: API_KEYS
+        generateValue: true
+      - key: DS_TOKEN
+        sync: false

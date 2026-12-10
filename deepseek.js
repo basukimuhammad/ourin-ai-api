@@ -136,15 +136,36 @@ async function solvePow(payload) {
   const { workerScript, wasmBuffer } = await loadAssets()
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('PoW timeout')), 60000)
+    // Emulasikan bagian WorkerGlobalScope yang dipakai worker PoW DeepSeek.
+    // Beberapa build worker membaca identifier global `onmessage` sebelum
+    // memasang handler. Properti ini harus tersedia sejak context dibuat.
+    const messageListeners = new Set()
     const sandbox = {
+      onmessage: null,
       console: { log: () => {}, warn: () => {}, error: () => {} },
       setTimeout, clearTimeout, setInterval, clearInterval,
+      queueMicrotask,
       TextEncoder, TextDecoder, URL, Response, WebAssembly, crypto,
       location: {
         href: 'https://static.deepseek.com/chat/static/33614.25c7f8f220.js',
         origin: 'https://static.deepseek.com',
         toString: () => 'https://static.deepseek.com/chat/static/33614.25c7f8f220.js'
       },
+      addEventListener: (type, listener) => {
+        if (type === 'message' && typeof listener === 'function') messageListeners.add(listener)
+      },
+      removeEventListener: (type, listener) => {
+        if (type === 'message') messageListeners.delete(listener)
+      },
+      dispatchEvent: event => {
+        if (!event || typeof event !== 'object') return true
+        if (!event.target) event.target = sandbox
+        if (!event.currentTarget) event.currentTarget = sandbox
+        if (typeof sandbox.onmessage === 'function') sandbox.onmessage.call(sandbox, event)
+        for (const listener of messageListeners) listener.call(sandbox, event)
+        return !event.defaultPrevented
+      },
+      close: () => {},
       fetch: async input => {
         if (String(input).includes('wasm')) return new Response(wasmBuffer, { headers: { 'content-type': 'application/wasm' } })
         throw new Error('Blocked ' + input)
@@ -166,9 +187,12 @@ async function solvePow(payload) {
     try {
       vm.runInContext(workerScript, ctx)
       setTimeout(() => {
-        const handler = sandbox.onmessage || (sandbox.self && sandbox.self.onmessage)
-        if (!handler) return reject(new Error('Worker tidak punya onmessage'))
-        handler({ data: { type: 'pow-challenge', challenge: cleanPayload } })
+        const hasOnMessage = typeof sandbox.onmessage === 'function'
+        if (!hasOnMessage && messageListeners.size === 0) {
+          clearTimeout(timer)
+          return reject(new Error('Worker PoW tidak memasang message handler'))
+        }
+        sandbox.dispatchEvent({ type: 'message', data: { type: 'pow-challenge', challenge: cleanPayload } })
       }, 500)
     } catch (error) {
       clearTimeout(timer)
